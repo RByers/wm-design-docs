@@ -63,7 +63,7 @@ prototype exposes both, the extension polyfills both.
   API, gesture-gated — the extension asks, the engine sends from the grant already approved; a WebUI
   form follows only if the page finds a place for one
   ([Workshop I notes](https://docs.google.com/document/d/10ZCMIYPgnwujes7Wb-v2yB9RLekvBYwmRULzl9NG0iE/edit);
-  [migration-extension-api: Controls](./migration-extension-api.md#controls);
+  [migration-extension-api: Spending controls](./migration-extension-api.md#spending-controls);
   TBD migration-payment-engine: Where the paying loop lives).
   Until `pay` exists, the extension disables the popup form once `if (chrome.monetization.onPayment)`
   is true.

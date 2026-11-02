@@ -90,22 +90,20 @@ The extension still makes the payments at this step, but without its content scr
 Together with the link and sessions, this is the first state we can ship, the one the link's
 Intent-to-Ship covers ([migration-overview: The first shippable state][first-shippable];
 [#1484](https://github.com/interledger/web-monetization-extension/issues/1484)). It ships behind the observe switch,
-and only the Web Monetization extension can call it.
+and only the Web Monetization extension can call it: no other extension should be able to tell a page
+that money moved.
 
 - `reportPayment(sessionId, amountSent, incomingPayment)` — fires `MonetizationEvent` with these values
   on the session's link ([migration-monetization-link: MonetizationEvent][link-event]). It fails if the
-  session is unknown or in another frame, if the caller isn't the Web Monetization extension, or if
-  Chrome is already making the payments itself.
+  session is unknown or in another frame, or if Chrome is already making the payments itself.
 
-Only that one extension may call it, because no other extension should be able to tell a page that money
-moved. It is removed once the payments switch is cleaned up; until then, turning that switch off hands
-paying back to the extension, which needs it again.
+It is removed once the payments switch is cleaned up; until then, turning that switch off hands paying
+back to the extension, which needs it again.
 
 **Open questions**
 
-- Private or public. We allow only the Web Monetization extension; Rick Byers'
-  [provider-extension sketch][rick-sketch] makes it public for any extension that acts as a monetization
-  provider.
+- Private or public: Rick Byers' [provider-extension sketch][rick-sketch] makes it public for any
+  extension that acts as a monetization provider.
 - Kept out of the spec, as a private method in the Chromium proposal ([#723][i723]).
 
 ---
@@ -149,11 +147,12 @@ TBD migration-payment-engine: Keys and Open Payments ownership.
   [#1485](https://github.com/interledger/web-monetization-extension/issues/1485)). Settled before the
   payments proposal.
 
-## Controls
+## Spending controls
 
-These keep the extension's controls working once Chrome pays: Workshop I kept the controls in the
-extension, going through the API ([Workshop I notes](https://docs.google.com/document/d/10ZCMIYPgnwujes7Wb-v2yB9RLekvBYwmRULzl9NG0iE/edit)). They ship behind the
-payments switch, and extensions with the permission can call them.
+These keep the extension's controls working once Chrome pays: the [Sep 17 workshop][workshop] kept the
+controls in the extension, going through the API. They ship behind the
+payments switch, and extensions with the permission can call them; `updateBalance` may stay with the
+`chrome://monetization` page (below).
 
 - rate — sets how much Chrome pays over time.
 - per-site rate — sets a different rate for one site.
@@ -166,31 +165,30 @@ A click in the popup counts; `disable` needs none.
 
 **Open questions**
 
-- Which controls, and their names ([#723][i723]).
-- What the rate method sets: an hourly rate, as the extension has, or a monthly budget, as Chrome's
-  engine paces (TBD migration-payment-engine: Rate and amount contract).
-- Per-site rate as data on the site's permission
-  ([#740](https://github.com/WICG/webmonetization/pull/740)) or as a method here.
-- Who may call `updateBalance`: it follows the decision on the wallet's connection methods.
+- Speccing them in the Extensions API ([#723][i723]): the issue lists `setRate` (default and per-site),
+  `pay`, `updateBalance` and `enable`/`disable`, leaves the names open, and waits on other work.
+- What the rate method takes: an hourly rate, as the extension has, or a monthly budget, as Chrome's
+  engine has. The [Sep 17 workshop][workshop] kept Chrome's budget for now; [#723][i723] is to define it
+  (TBD migration-payment-engine: Rate and amount contract).
+- Per-site rate: the [Sep 17 workshop][workshop] put it on this API, while
+  [#740](https://github.com/WICG/webmonetization/pull/740) stores it as data on the site's permission.
+- Who may call `updateBalance`: the extension if it may call the wallet connection methods
+  ([Wallet](#wallet)), otherwise only the `chrome://monetization` page.
 
 ## Site permission
 
-This lets the popup show and change a site's permission: the per-site version of `enable` / `disable`.
-The permission itself is in TBD migration-permission. What belongs here is the
-extension's access to it: a new `monetization` entry in `chrome.contentSettings`, Chromium's existing
-extension API for per-site settings (`content_settings.json`), backed by
-`ContentSettingsType::MONETIZATION` and reviewed by the extension API owners. It ships behind the payments switch, through a `feature_flag` on
-that entry as `clipboard` does, and extensions with the `contentSettings` permission can use it.
+This lets the popup show and change a site's permission, the per-site version of `enable` / `disable`,
+through a new `monetization` entry in Chromium's existing `chrome.contentSettings` API. The permission
+itself is not part of this API. It ships behind the payments switch, and extensions with the
+`contentSettings` permission can use it.
 
 - `get` — whether the site is allowed, blocked or set to ask.
 - `set` / `clear` — allows or blocks one site, as extensions already can for `camera`.
 
 **Open questions**
 
-- Whether the popup needs to change a site's permission at all, or links to Site Settings instead. The
-  API needs the `contentSettings` permission, which has an install warning: added to the manifest, it
-  turns the extension off until each user approves it again; as an optional permission, the user is
-  asked when the popup first uses it.
+- Whether the popup needs this, or links to Site Settings instead. `contentSettings` has an install
+  warning, so the extension would have to ask for it when the popup first uses it.
 
 ---
 
@@ -220,7 +218,7 @@ Who may call a method is set in `_api_features.json`. There are three options:
 
 | Model | Used for | Notes |
 |---|---|---|
-| A. An allowlist of extension IDs | `reportPayment` | Chrome does this only for its own and partners' extensions; `new_api_proposal.md` prefers public APIs |
+| A. An allowlist of extension IDs | `reportPayment` | Chrome does this only for its own and partners' extensions; [`new_api_proposal.md`][api-proposal] prefers public APIs |
 | B. Public, for any extension with the `monetization` permission | sessions, payment events, the controls (with a user gesture) | depends on the WebExtensions Community Group accepting a third-party extension that controls payments |
 | C. Only the `chrome://monetization` page | the wallet connection methods, unless extensions may call them | no third party to trust, but the extension then can't offer those controls (TBD migration-user-control) |
 
@@ -228,17 +226,30 @@ Who may call a method is set in `_api_features.json`. There are three options:
 
 # Approval
 
-New extension APIs follow `extensions/docs/new_api_proposal.md`. As outside proposers, Igalia and
-Interledger open an issue in the WebExtensions Community Group, find a sponsoring browser through
-`extension-api-reviews@chromium.org`, write a formal proposal the browser vendors agree on, and then go
-through Chrome's launch reviews, which take four to six weeks. Code lands only after the proposal is
-approved ([migration-gating: Off](./migration-gating.md#off)).
+New extension APIs follow [`extensions/docs/new_api_proposal.md`][api-proposal]. As outside proposers,
+Igalia and Interledger raise the API in the [WebExtensions Community Group][wecg] and find a sponsoring
+browser: a vendor committed to implementing it soon, which for Chrome means a sponsor inside Google,
+found through `extension-api-reviews@chromium.org`. A formal proposal then goes to the community group,
+and once the browser vendors agree, the Chrome sponsor takes it through Chrome's launch reviews
+(security, privacy, legal, API review and DevRel), typically four to six weeks. Code lands only after the
+proposal is approved ([migration-gating: Off](./migration-gating.md#off)).
 
-There are two proposals, one per stage: [Observing sessions](#observing-sessions), then
-[Native payments](#native-payments). The controls have to be final before the payments switch ships:
-once something reaches the stable channel without a gate, it can't be changed.
+Approval comes in two rounds:
+
+1. **The link, and the extension's move onto it.** Chrome handles the monetization link under its own
+   Blink review ([migration-monetization-link](./migration-monetization-link.md)), and the extension stops watching pages: [Observing sessions](#observing-sessions) is
+   the first proposal. Its code lands behind the observe switch once approved and ships with the link's
+   Intent-to-Ship, as the first shippable state
+   ([migration-overview: The first shippable state][first-shippable]).
+2. **Everything else, for now.** [Native payments](#native-payments) and the
+   [WebUI page](#the-webui-page)'s calls are the second proposal, behind the payments switch. The spending
+   controls have to be final before that switch ships: once something reaches the stable channel without
+   a gate, it can't be changed.
 
 [spec]: https://webmonetization.org/specification/extensions-api/
+[wecg]: https://github.com/w3c/webextensions
+[api-proposal]: https://chromium.googlesource.com/chromium/src/+/main/extensions/docs/new_api_proposal.md
+[workshop]: https://docs.google.com/document/d/10ZCMIYPgnwujes7Wb-v2yB9RLekvBYwmRULzl9NG0iE/edit
 [spec-getwallet]: https://webmonetization.org/specification/extensions-api/#getwallet
 [spec-onstarted]: https://webmonetization.org/specification/extensions-api/#onstarted
 [spec-onstopped]: https://webmonetization.org/specification/extensions-api/#onstopped
