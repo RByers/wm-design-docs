@@ -6,9 +6,14 @@ demands: where they agree there is nothing to do, where one side is missing some
 where they diverge it gets settled — by a CL or by a conversation, noted with each. The surface
 documents carry the code evidence.
 
-The **prototype** is the unmerged Chromium implementation ([CL 4930834](https://chromium-review.googlesource.com/c/chromium/src/+/4930834)); where a point is
-about what ships rather than what the CL does today, it says Chrome; "native" is the Chromium side in
-either state.
+The **Phase 1 prototype** ([CL 8631954](https://chromium-review.googlesource.com/c/chromium/src/+/8631954))
+keeps all Open Payments, wallet, budgeting, and UI logic in the extension and connects it to Chrome
+via the public `chrome.monetization` provider API. The earlier **native prototype**
+([CL 4930834](https://chromium-review.googlesource.com/c/chromium/src/+/4930834)) implements the
+entire payment engine and `chrome://monetization` UI inside Chromium; the payment-engine gaps and
+divergences below are bypassed in Phase 1 and apply to **Phase 2 (future)** (pending Phase 1 launch,
+user adoption, and feedback). Where a point is about what ships rather than what a CL does today, it
+says Chrome; "native" is the Chromium side in either state.
 
 It does everything in the browser: Blink handles the link, a browser-process Open Payments engine pays,
 credentials live in an encrypted database, and `chrome://monetization` is the UI. The extension does the
@@ -27,7 +32,10 @@ prototype exposes both, the extension polyfills both.
 
 # Gaps
 
-**Only the extension has it.** Each is built, or agreed away, before the hand-over that would retire it.
+**Only the extension has it.** *Note: in Phase 1, the extension keeps all wallet, Open Payments,
+budgeting, and UI logic, so only the web-facing items (`MonetizationCurrencyAmount`,
+`onmonetization`) apply to Phase 1; the payment-engine and wallet gaps below apply to **Phase 2
+(future)** before native payments would retire them.*
 
 - **`MonetizationCurrencyAmount` on `amountSent`.** WebIDL forbids a dictionary as an attribute type, so
   the spec cannot switch to `PaymentCurrencyAmount`
@@ -85,41 +93,38 @@ prototype exposes both, the extension polyfills both.
 - **CSP `monetization-src`.** Restricts where a wallet address may be fetched from. An extension
   cannot add a directive to Blink's table. The fetch is from the service worker, so page CSP never
   sees the request, and Chrome ignores a name it does not know.
-- **Per-site permission** (`MONETIZATION` content setting). How a Chrome permission works —
-  location, camera, this. The extension never had one: `enabled` is global, and a connected
-  wallet pays every site. The prototype asks per origin (`MonetizationServiceImpl::CreateSession`).
-  The extension-only control is a global stop — Pause-all below. Distinct from per-site rates. Detail:
-  TBD migration-permission.
+- **Per-site setting** (`MONETIZATION` content setting). Modeled on `PAYMENT_HANDLER` in Phase 1
+  (allow/block per site in Site Settings, likely **on by default** since the user installed a
+  provider extension, subject to Chrome Privacy review — e.g., prompt-per-site when third-party
+  cookies are disabled). The extension never had a Chrome-level per-site setting (`enabled` is
+  global). Detail: TBD migration-permission.
 
 ---
 
 # Where they diverge
 
-Both implement it, differently. Split by what would resolve each; the evidence is in the surface
-documents.
+Both implement it, differently. *In Phase 1, payment streaming, rates, grants, cross-currency, and
+UI stay in the extension, so the "For discussion" items below are bypassed in Phase 1 and apply to
+**Phase 2 (future)**.*
 
-**The prototype should follow the spec here.** The extension already does, so these are implementation
-gaps rather than design choices. They land as ordinary CLs on the surfaces that own them.
+**Web-facing behaviour (Phase 1 & Phase 2).**
 
-- `load` and `error`. The prototype fires them only after a permission and valid credentials —
-  leaking whether the visitor has a wallet. The extension fires them when the site's address
-  resolves, wallet connected or not
-  ([issue 648](https://github.com/interledger/web-monetization-extension/issues/648)). Whether
-  `load` should mean "can pay" is the open spec thread
-  ([#502](https://github.com/WICG/webmonetization/issues/502)); the plan keeps them
-  visitor-invariant ([migration-monetization-link](./migration-monetization-link.md)).
+- `load` and `error`. In Phase 1, Chrome does not eagerly fetch wallet addresses for non-users
+  (avoiding privacy leakage and network overhead for >99% of users); instead the provider extension
+  verifies the wallet endpoint and calls `chrome.monetization.reportLoadResult(sessionId, success)`
+  ([migration-monetization-link: `load` and `error`](./migration-monetization-link.md#load-and-error)).
 - `MonetizationEvent.amountSent`. Always "how much the sender sent" in the **receiver's** currency.
-  The extension reports Open Payments `receiveAmount` and is correct. The prototype is a bug: it
-  takes the sender's debit number and labels it with the site's currency, with no conversion. Fine
-  when both sides are USD; wrong when the user pays USD and the site is EUR.
-- The prototype does not restart the session on attribute changes, and `disabled` leaves it running and
-  paying; the extension restarts ([migration-monetization-link](./migration-monetization-link.md),
-  Link lifecycle).
+  In Phase 1 the extension passes Open Payments `receiveAmount` via `reportPayment`. *(Phase 2
+  future: CL 4930834 had a bug labelling the sender's debit amount with the site's currency, which
+  must be fixed if native payments are upstreamed.)*
+- Link lifecycle (`rel`, `href`, `disabled`, removal, bfcache freeze). CL 8631954 stops and restarts
+  the session cleanly on attribute changes and `disabled` ([migration-monetization-link: Link lifecycle](./migration-monetization-link.md#link-lifecycle)); CL 4930834 did not.
 
-**For discussion.** Design choices, not bugs; each is settled in a session with the extension
-developers, not by a CL. Rate, per-site rates, grants, cross-currency, visibility and pause-all have to be
-settled before payments hands over; grant continuation and session identity do not. No review thread
-will surface them, which is why they are the easiest items here to postpone indefinitely.
+**For discussion *(Phase 2 — future)*.** Design choices, not bugs; each only needs to be settled
+before a future Phase 2 native payment engine hands over. Rate, per-site rates, grants,
+cross-currency, visibility and pause-all would need to be settled before native payments hand over;
+grant continuation and session identity do not. No review thread will surface them, which is why they
+are the easiest items here to postpone indefinitely.
 
 - **Rate.** The extension meters an hourly rate, the prototype a monthly budget target. Which promise
   should the user get? Multiplying hourly by hours in a 30-day month gives native a number that
@@ -153,8 +158,8 @@ will surface them, which is why they are the easiest items here to postpone inde
   Detect and back off, or also port the FX seed?
 - **Grant continuation.** The extension finishes by redirect, the prototype polls. Whether the wallets
   people use support polling is a fact to establish rather than a preference to settle.
-- **Session identity.** `requestId` against `session_id`, both live during Step 2. What should the
-  extension do when they disagree?
+- **Session identity.** In Phase 1, Chrome supplies an opaque `DOMString` `sessionId` capability
+  handle; if Phase 2 adds native session history, reconcile `requestId` vs. `sessionId`.
 - **Pause-all.** The extension's global `enabled` / `TOGGLE_PAYMENTS` stops every site; native has no
   equivalent — only the per-origin content setting. WebUI, `chrome.monetization.disable()`, or hide
   the control and deep-link. Not the visibility pause below.
@@ -170,11 +175,11 @@ will surface them, which is why they are the easiest items here to postpone inde
 
 # Prerequisite for every hand-over
 
-The extension needs per-capability detection shipped and in users' hands before Chrome enables anything.
-Nothing above can hand over until it does.
+The updated extension needs to ship and reach users before Chrome enables `Monetization` on stable
+(and `chrome.monetization` is promoted to stable ahead of or alongside Blink's Intent-to-Ship so the
+hand-over happens cleanly in one step).
 
-The hand-overs are per capability — `load`/`error` go at Step 1, `MonetizationEvent` at Step 3 — but the
-extension's detection is all-or-nothing, and split across worlds:
+Today's un-updated extension's detection is all-or-nothing, and split across worlds:
 
 - `content/polyfill.ts` returns early, on its first statement, when `relList.supports('monetization')` is true, dropping the
   whole polyfill: the `MonetizationEvent` class, the `__wm_ext_monetization` bridge that dispatches it,
@@ -182,95 +187,68 @@ extension's detection is all-or-nothing, and split across worlds:
 - `load` and `error` dispatch from the isolated-world content script
   (`dispatchLoadEvent` in `content/services/monetizationLinkManager.ts`), which never reads `relList.supports`.
 
-So the moment Chrome answers `relList.supports`, the extension stops firing payment events that Chrome
-does not yet fire, and keeps double-dispatching `load` and `error`. Both failures from one flag.
+So if Blink enabled `relList.supports('monetization')` on stable before an install had updated (or
+without `chrome.monetization` available on stable), the extension would stop firing payment events
+and keep dispatching `load`/`error`.
 
 That early return was written as double-install protection — its comment reads "already patched" — so
 treating it as native detection is a reinterpretation rather than an extension of intent.
 
-**Fix: one probe per capability that can switch on its own.** Capabilities on one feature switch
-together, so one probe covers them; a capability on a feature of its own needs a probe of its own
-([migration-gating: Feature detection in the extension](./migration-gating.md#feature-detection-in-the-extension)).
-Splitting a feature adds a row here; that is the cost of the split.
+**Fix:** probe for the provider API (`chrome.monetization?.onSessionStarted`) for Phase 1, keeping
+the fallback polyfill and DOM observer active whenever `chrome.monetization` is absent (and guarding
+`onmonetization` with `'onmonetization' in document` so the polyfill never shadows Chrome's accessor).
 
-The rule binds Chromium as much as the extension — anything put behind its own flag has to be detectable,
-and where no probe exists the flag carries an ordering constraint instead
-([migration-gating](./migration-gating.md)).
-
-One row per probe, as the plan stands:
-
-| The extension asks | Check | From |
+| The extension asks | Check | Phase |
 |---|---|---|
-| Does Chrome handle the link? | `relList.supports('monetization')` | Step 1 |
-| Does Chrome define the handler? | `'onmonetization' in document` | Step 1, when that CL lands |
-| Is Chrome tracking sessions? | `chrome.monetization.onStarted` exists | Step 2 |
-| Is Chrome paying? | `chrome.monetization.onPayment` exists | Step 3 |
+| Does Chrome provide the Phase 1 provider API? | `chrome.monetization?.onSessionStarted` exists | Phase 1 |
+| Does Chrome define the handler? | `'onmonetization' in document` | Fallback guard (when polyfilling) |
+| Is Chrome paying natively? | `chrome.monetization?.onPayment` exists | Phase 2 (future) |
 
-`relList.supports` reports one thing and stays true from Step 1 onward, so it answers the `load`/`error`
-hand-over and no other. No extension-API signal exists at that step either, since `chrome.monetization`
-arrives with observe, so that hand-over has to ride a web-exposed probe. It says Chrome handles the
-link, not that Chrome fires those events correctly, which puts the obligation on our side: the flag
-cannot be enabled until `load`/`error` fire unconditionally, or the extension stands down while Chrome
-still gates them on a wallet and a granted permission
-([migration-monetization-link](./migration-monetization-link.md)).
+`onPayment` is checked for existence, not waited on: the extension's loop can send before Chrome's
+first event, and the owner is chosen once, at session start
+([migration-extension-api: Payment events](./migration-extension-api.md#payment-events)). It stays
+absent throughout Phase 1.
 
-`onmonetization` ships under `Monetization`, so `relList.supports` answering true means Chrome defines
-the handler too; the polyfill's guard — define it only if `'onmonetization' in document` is false — keeps
-it from shadowing Chrome's accessor ([migration-monetization-link](./migration-monetization-link.md)).
-
-`onPayment` is checked for existence, not waited on: the extension's loop can send before Chrome's first
-event, and the owner is chosen once, at session start
-([migration-extension-api: Payment events](./migration-extension-api.md#payment-events)).
-It stays gated on the payments feature and absent at observe — shipping it alongside
-`onStarted`/`onStopped` would make the check true while Chrome is still not paying.
-
-Neither `chrome.monetization` check needs a link check beside it: Chrome keeps the API absent while
-`Monetization` is off, so its presence means Chrome handles the link too
-([migration-gating: The features](./migration-gating.md#the-features)).
-
-Then wait for the release to reach users — the Web Store paces that, and it is the gate on enabling every step
+Then wait for the updated extension release to reach users before Blink ships `status: "stable"`
 ([migration-overview: Risks](./migration-overview.md#risks)).
 
 ---
 
 # Web Extension changes needed per step
 
-What the yielding extension has to ship, in the order Chrome enables features. The checks are in the
-section above. Wallet connect is Step 3, not observe.
+What the updated extension ships in Phase 1 (and in a future Phase 2). See the prototype extension
+branch
+[`RByers:web-monetization-extension:mp-extension-api`](https://github.com/interledger/web-monetization-extension/compare/main...RByers:web-monetization-extension:mp-extension-api).
 
-**Step 1 — monetization link**
+**Phase 1 — Monetization provider extension**
 
-- Stop dispatching `load` / `error` when `relList.supports('monetization')` is true. Safe only once
-  Chrome fires them unconditionally, which is a Chromium-side precondition on enabling the flag.
-- Keep dispatching `MonetizationEvent`, but once `relList.supports('monetization')` is true, construct
-  Chrome's interface instead of installing the polyfill's class — Chrome defines it here, constructible,
-  and does not fire it yet; a polyfill class would shadow it.
-- Define `onmonetization` only if `'onmonetization' in document` is false.
+- When `chrome.monetization?.onSessionStarted` exists:
+  - Consume `chrome.monetization.onSessionStarted`, `onSessionStopped`, `onSessionStateChanged`, and
+    `getSessions` instead of `documentObserver` and content-script DOM/visibility tracking.
+  - Keep Open Payments wallet verification, budgeting, rate controls, and payment streaming in the
+    extension.
+  - Report wallet-endpoint verification via `chrome.monetization.reportLoadResult(sessionId, success)`
+    (skipping fetch/reporting when the user's wallet is disconnected or paused so sites cannot
+    fingerprint paused users).
+  - Report each payment via `chrome.monetization.reportPayment(sessionId, details)` so Chrome fires
+    `MonetizationEvent`.
+- When `chrome.monetization` is absent (older Chrome or non-Chrome browsers):
+  - Keep the existing DOM observer and polyfill path, guarding `onmonetization` with
+    `'onmonetization' in document` and constructing Chrome's `MonetizationEvent` if already defined.
+- Manifest and permission migration (Chrome build):
+  - Add `"monetization"` to `permissions` and move `<all_urls>` to `optional_host_permissions`,
+    registering content scripts dynamically via `scripting.registerContentScripts` only when
+    `chrome.monetization?.onSessionStarted` is absent.
+  - New installs on supported Chrome see only the narrow `"monetization"` provider permission (no
+    all-sites warning); existing installs keep their stored optional host grant if running an older
+    Chrome (`PermissionsManager::GetBoundedExtensionDesiredPermissions`). **Check with the Extensions
+    team** that updating from `<all_urls>` to `"monetization"` triggers **no** extension-disable
+    warning on existing installs (the plan is to have no such warning;
+    [migration-extension-api: Prerequisites](./migration-extension-api.md#prerequisites)).
+  - The optional all-sites declaration can be removed once `minimum_chrome_version` passes Phase 1's
+    shipping milestone. Key auto-add keeps the wallet-provider hosts it registers per provider.
 
-**Step 2 — observe**
-
-- Consume `chrome.monetization.onStarted` / `onStopped`. Drop `documentObserver` and own
-  session tracking from the DOM.
-- Still pay. A session starting is not money moving. Report each payment through
-  `chrome.monetization.reportPayment` and stop dispatching `MonetizationEvent` from the polyfill: Chrome
-  fires it.
-- Pause and resume a session's timer on `chrome.monetization.onPaused` / `onResumed`, in place of the
-  content script's visibility and focus signals. Both are proposed
-  ([#762](https://github.com/WICG/webmonetization/issues/762)).
-- With nothing left page-side, drop the static content script and the all-sites host permissions — in
-  the Chrome build, which `processManifestPlugin` already emits with a manifest of its own. A manifest
-  cannot vary per user, and required hosts cannot be dropped at runtime (`permissions.remove` refuses
-  them), so the hosts move to `optional_host_permissions`, the content script is
-  registered through `scripting.registerContentScripts` only when `chrome.monetization.onStarted` is
-  absent, and a user on a Chrome without observe grants the hosts from the popup — the wallet-connect
-  flow a fresh install opens anyway. Existing installs see no prompt: Chrome bounds the stored grant by
-  required ∪ optional on update (`PermissionsManager::GetBoundedExtensionDesiredPermissions`), so a host
-  that turns optional stays active. New installs see no all-sites warning: warnings read active
-  permissions, and optional ones start inactive. The optional declaration itself goes when
-  `minimum_chrome_version` passes observe's shipping milestone. Key auto-add keeps the wallet-provider
-  hosts it registers per provider.
-
-**Step 3 — payments**
+**Phase 2 (future) — Native payments (Step 3)**
 
 - Do not initialize Payment Manager (or any sessions for that matter) when
   `if (chrome.monetization.onPayment)` indicates that Chromium does it by itself.

@@ -6,52 +6,50 @@ Sketch, not a finished document. Companion to
 This surface is the **monetization link**: `<link rel=monetization>` and what a page uses to declare
 it, detect it, and observe it, plus the Permissions-Policy token that decides which frames may use it.
 
-The pieces, each a section below. The feature is a prerequisite; the rest is Step 1 except where noted.
+The pieces, each a section below. All of them land in Phase 1:
 
-- the `Monetization` runtime feature — no `status`, off by default
+- the `Monetization` runtime feature — starts at `status: "test"`, then `"experimental"` once
+  working end-to-end, then `"stable"` at I2S
 - `relList.supports('monetization')` — feature detection
-- `load` and `error` on the `<link>` — wallet-address resolution
-- `MonetizationEvent` — the interface (defined in Step 1, fired in Step 3 — payments)
+- `load` and `error` on the `<link>` — wallet-address verification reported by the provider extension
+- `MonetizationEvent` — the interface (dispatched in Phase 1 via `chrome.monetization.reportPayment`,
+  and in future Phase 2 by Chrome's native engine)
 - `onmonetization` — the event handler
-- the link lifecycle — when a payment session starts and stops
+- the link lifecycle — when a payment session starts and stops (including bfcache freeze)
 - the Permissions-Policy `monetization` token
+- WebDriver automation — hard requirement for I2S so WPTs cover the full web-exposed surface
 
-Two nearby APIs are not this surface: `monetization-src` is the CSP directive that restricts
-wallet-address fetches, and `navigator.permissions.query({name: "monetization"})` is how script
-reads the user's grant. They have other owners (TBD migration-csp,
-TBD migration-permission).
+Two nearby APIs are reviewed by separate owners: `monetization-src` is the CSP directive that
+restricts allowed wallet URLs (also a **hard requirement for Phase 1 I2S**; TBD migration-csp), and
+the `MONETIZATION` site setting / optional `navigator.permissions.query({name: "monetization"})`
+(TBD migration-permission).
 
-The prototype is [CL 4930834](https://chromium-review.googlesource.com/c/chromium/src/+/4930834). Take what we need
-from it; change what we need.
+The Phase 1 prototype is [CL 8631954](https://chromium-review.googlesource.com/c/chromium/src/+/8631954)
+(superseding the web-facing pieces of the earlier full-native prototype
+[CL 4930834](https://chromium-review.googlesource.com/c/chromium/src/+/4930834)).
 
 Applies to everything below:
 
-- All of it lands in Step 1 (monetization link), except firing `MonetizationEvent`, which is Step 3
-  (payments). Both steps are in [migration-overview](./migration-overview.md#steps).
-- Approval is Blink API owners, 3 LGTMs, under the `Monetization` Intent chain unless noted.
+- All of it ships together in Phase 1 ([migration-overview](./migration-overview.md#steps)).
+- Approval is Blink API owners, 3 LGTMs, under the `Monetization` Intent-to-Ship chain.
 - The spec's "Link type" section — the keyword, the `load`/`error` triggers, the lifecycle — is a
-  monkey patch for HTML, so that text ends up WHATWG's.
+  monkey patch for HTML, so that text ends up WHATWG's (if upstream PRs lag, API owners can approve
+  shipping based on open PRs or the monkey-patch spec).
 
 ---
 
 # Prerequisites
 
-The `Monetization` runtime feature, off by default
-([CL 8359628](https://chromium-review.googlesource.com/c/chromium/src/+/8359628)) — the first landing on
-the ladder ([migration-gating: The ladder](./migration-gating.md#the-ladder)). A json5 entry with no
-`base_feature_status`, and web-exposed — the link, `relList.supports`, the events, `onmonetization` — so
-it climbs every rung, so far the only Blink feature in the plan; its derived
-`blink::features::kMonetization` is the kill switch and the name the
-`chrome://flags` entry enables. `renderer/platform` OWNERS review the entry, or any API owner by its
-per-file rule; the `onmonetization` CL, `core/dom` OWNERS. Every piece below is gated on it, and nothing
-else on Chromium has to land first. It ships only once all of them have landed; at opt-in a piece may lag
-— the extension keeps polyfilling `onmonetization` until Chrome defines it
-([migration-gating: The features](./migration-gating.md#the-features)). Its landings also carry the
-`MonetizationService` binder gated on `kMonetization`, which the prototype binds ungated, with a
-`content_switch_dependent_feature_overrides.cc` line so that `kMonetization` follows the experimental
-flag ([migration-gating: Developer opt-in](./migration-gating.md#developer-opt-in)), and the
-`monetization` permission name's check
-(TBD migration-permission: The gating work it owes).
+The `Monetization` runtime feature starts at `status: "test"` (superseding
+[CL 8359628](https://chromium-review.googlesource.com/c/chromium/src/+/8359628)'s no-`status`
+starting point) so basic `.tentative` WPTs run directly without a separate `VirtualTestSuites` entry
+([migration-gating: The ladder](./migration-gating.md#the-ladder)). Once the experimental
+`chrome.monetization` provider API is wired up and working end-to-end with the extension,
+`Monetization` upgrades to `status: "experimental"` (with `blink::features::kMonetization` listed in
+`content_switch_dependent_feature_overrides.cc` so browser-side `MonetizationService` binding
+follows `--enable-experimental-web-platform-features`). At Intent-to-Ship it moves to
+`status: "stable"` and WPTs drop `.tentative`. `renderer/platform` OWNERS review the feature entry,
+or any API owner by its per-file rule; the `onmonetization` CL, `core/dom` OWNERS.
 
 ---
 
@@ -68,17 +66,15 @@ open on that, blocked on a stable spec reference. Spec-side work; nothing in Chr
 ([migration-gating: Notes](./migration-gating.md#notes)). The prototype puts the check inside that set. Nothing else on this surface has to land first.
 [CL 8359696](https://chromium-review.googlesource.com/c/chromium/src/+/8359696), with the tests below.
 
-**Order** — this is what the extension stands down on, and one feature gates it and `load`/`error`
-alike, so the flag cannot be enabled until the `load`/`error` rewrite below lands. The token is a few lines
-and the events are the surface's largest piece; enabling in between stands the extension down while Chrome
-still fires them only for visitors with a wallet and a granted permission, so visitors without one get
-nothing from either implementation
-([migration-native-vs-extension](./migration-native-vs-extension.md)).
+**Order** — today's un-updated WM extension bails out of its polyfill as soon as
+`relList.supports('monetization')` is true, so `Monetization` stays off on stable until the updated
+WM extension has rolled out and `chrome.monetization` is promoted to stable ahead of (or alongside)
+Blink's Intent-to-Ship ([migration-native-vs-extension](./migration-native-vs-extension.md)).
 
-**Test** — a WPT asserting `supports('monetization')` is true with the feature on, filed with this
-surface's other link tests and run under a `VirtualTestSuites` entry passing
-`--enable-features=Monetization`. `compression-dictionary`, another token in that set, has a WPT of the
-same shape (`fetch/compression-dictionary/dictionary-fetch-with-link-element.tentative.https.html`).
+**Test** — `.tentative` WPTs asserting `supports('monetization')` is true, running directly under
+`status: "test"` (no `VirtualTestSuites` entry needed just to enable `Monetization`) and dropping
+`.tentative` at Intent-to-Ship. `compression-dictionary`, another token in that set, has a WPT of
+the same shape (`fetch/compression-dictionary/dictionary-fetch-with-link-element.tentative.https.html`).
 
 The shared keyword table (`external/wpt/html/semantics/rellist-feature-detection.html`) is the eventual
 home. It covers the link types HTML defines and every engine runs it, so `monetization` can move there
@@ -93,44 +89,46 @@ it.
 monkey-patched section, so that text ends up WHATWG's.
 
 Defined is not settled. [#344](https://github.com/WICG/webmonetization/issues/344) asks whether `load`
-fires once the wallet address is merely well-formed or once the fetch and parse have finished — this
-surface implements the second, and the first would move the event ahead of the resolution it reports.
+fires once the wallet address is merely well-formed or once the fetch and parse have finished.
 [#343](https://github.com/WICG/webmonetization/issues/343) asks where the events fire for a link given as
 an HTTP `Link:` header, where there is no element to fire at and `error` collides with `window.onerror`.
 Both have been open since 2023.
 
-These events carry nothing about the visitor. An event that varied with visitor state would make `error`
-positive proof that a visitor is monetization-capable — point a `<link>` at a deliberately broken address
-and the response sorts your audience. That is what we implement, and the spec has to require it: a
-normative line in the Link type section that neither the permission nor a connected wallet affects
-whether or when they fire, and the threat written up in Privacy Considerations. Both are Web Monetization
-text. [#741](https://github.com/WICG/webmonetization/pull/741) writes part of it, in Privacy Considerations:
-a MUST that `load` fires independently of the permission state, and the threat. `error`, the wallet and
-the line in the Link type section are still missing.
-[#502](https://github.com/WICG/webmonetization/issues/502) is that discussion — it asks for
-deliberate detection of an active wallet authorization, which is the capability these events must not
-give away by accident. The extension already fires `load` with no wallet connected; [issue
-648](https://github.com/interledger/web-monetization-extension/issues/648) asked whether that was
-wrong and closed into #502.
+**Design choice (provider-reported, not browser-fetched):** An earlier version of this plan proposed
+having Chrome eagerly fetch and parse every `<link rel=monetization>` wallet address JSON in the
+browser for *every* visitor so that `load`/`error` would never reveal whether a visitor has a wallet
+([#741](https://github.com/WICG/webmonetization/pull/741), [#502](https://github.com/WICG/webmonetization/issues/502)).
+However, issuing eager cross-origin wallet fetches (leaking every visitor's IP and `Origin`, plus
+network overhead) for the >99% of Chrome users who do not use Web Monetization is unacceptable from a
+privacy and performance standpoint. Conversely, revealing wallet presence on a site where the user
+has explicitly installed a provider extension and allowed monetization is far more acceptable, since
+`MonetizationEvent` already reveals payment capability on that site anyway.
 
-**Do** — fire them on the site's wallet address resolving or failing. That moves the fetch ahead of the
-permission and the credential check, so it happens for every visitor on a monetized page — the cost of
-the rule, and what `monetization-src` is there to bound. Biggest piece on this surface: the others mostly
-port prototype code, this reorders the browser-process flow.
+Accordingly, **Phase 1 delegates wallet verification to the provider extension** via
+`chrome.monetization.reportLoadResult(sessionId, success)` (without delaying the document's `load`
+event):
 
-**Test** — the firing pair first, then the invariance that carries the privacy property:
+- **Privacy boundary:** If no provider extension is installed, or if the user blocks monetization for
+  a site in Site Settings, Chrome never notifies an extension and neither `load` nor `error` fires —
+  keeping opted-out and non-monetization users completely indistinguishable and incurring zero network
+  traffic. When a user has disconnected or paused their wallet, the extension can likewise skip
+  fetching and reporting so sites only see `load`/`error` when the user actively enables payments.
+- **Spec follow-up:** The normative line in [#741](https://github.com/WICG/webmonetization/pull/741)
+  requiring `load` to fire independently of permission/wallet state will need to be reconciled with
+  this provider-gated model (and this choice also partially addresses [#502](https://github.com/WICG/webmonetization/issues/502)).
+- **CSP redirect caveat:** Blink enforces `monetization-src` pre-request on `<link href>` before
+  notifying the extension; any subsequent HTTP redirects occur inside the extension's fetch and are
+  not subject to page CSP post-request checks.
 
-- `load` when the site's address resolves, `error` when it does not. WPT, feature on.
-- Neither changes with the permission granted or denied. WPT: `test_driver.set_permission` has the
-  plumbing it needs, the name reaching `PermissionType::MONETIZATION` through
-  `PermissionDescriptorToPermissionType`.
-- Neither changes with a wallet connected or not. Browser test — a connected wallet has no web-facing
-  control, only `chrome.monetization` and `chrome://monetization`.
+**Do** — in Blink (`MonetizationSession`), fire `error` immediately for invalid/non-HTTPS `href`
+URLs, enforce SecureContext, Permissions-Policy, and CSP `monetization-src`, then notify the browser
+(`CreateSession`). When the provider extension calls `reportLoadResult(sessionId, success)` (guarded
+per `sessionId` so multiple installed providers cannot double-fire), queue a networking task to
+dispatch `load` or `error` on the `<link>` element.
 
-**Note** — the prototype gates the fetch and both events behind Permissions-Policy, the permission prompt
-and connected credentials (`MonetizationServiceImpl::CreateSession` for the policy and the prompt,
-`CreateSessionWithStatus` for the credentials): a rewrite, not a port.
-The extension gates on none of it, so it cannot stop dispatching until Chrome matches.
+**Test** — covered via **WebDriver automation** WPTs (simulating provider load success, load failure,
+and blocked/no-provider states) plus `ExtensionApiTest` browser tests covering `reportLoadResult` and
+Site Settings blocking.
 
 ---
 
@@ -143,33 +141,25 @@ marked deprecated, and [#733](https://github.com/WICG/webmonetization/issues/733
 [PR 744](https://github.com/WICG/webmonetization/pull/744) specifies how the constructor turns the init
 dictionary's amount into the attribute's interface.
 
-**Do** — land `MonetizationEvent` and `MonetizationCurrencyAmount` in Step 1 under
-`RuntimeEnabled=Monetization`. The event carries the current attributes and none of the deprecated
-ones. `amountSent`'s type is the second interface (`monetization_currency_amount.idl`:
-Window-visible, no constructor, `currency` and `value`). The constructor init is
-`MonetizationEventInit`, whose `amountSent` is a `PaymentCurrencyAmount` dictionary — allowed on
-dictionaries, not the same type as the attribute. The prototype already has both. Gate dispatch on
-the payments feature so nothing fires until Step 3.
+**Do** — land `MonetizationEvent` and `MonetizationCurrencyAmount` in Phase 1 under
+`RuntimeEnabled=Monetization`. The event carries the current attributes (`amountSent`,
+`incomingPayment`, `walletAddress`) and none of the deprecated ones. `amountSent`'s type is the
+second interface (`monetization_currency_amount.idl`: Window-visible, no constructor, `currency` and
+`value`). The constructor init is `MonetizationEventInit`, whose `amountSent` is a
+`PaymentCurrencyAmount` dictionary — allowed on dictionaries, not the same type as the attribute. In
+Phase 1, `MonetizationSession::OnPayment` dispatches the event when the provider extension calls
+`chrome.monetization.reportPayment` (or via WebDriver automation in WPT).
 
-**Ship `walletAddress`, not `paymentPointer`.** The prototype still has `paymentPointer` on the event and
-its init dictionary (`monetization_event.idl`, `monetization_event_init.idl`), and the name is web-visible
-the moment the interface is enabled. Leaving deprecated attributes out makes the port rename it.
+**Ship `walletAddress`, not `paymentPointer`.** CL 8631954 already uses `walletAddress`; the earlier
+CL 4930834 prototype still had deprecated `paymentPointer`.
 
-**Keep the constructor exposed.** The extension fires these events from its content script until Step 2,
-when it reports payments to Chrome instead, and needs `new MonetizationEvent(...)` until then.
-`monetization_event.idl` already declares it.
+**Keep the constructor exposed.** Specified in [PR 744](https://github.com/WICG/webmonetization/pull/744)
+and useful for tests and fallback polyfills.
 
-**Test** — the interface first, then the event the browser dispatches:
-
-- `MonetizationEvent` exposed and its constructor reflecting the init dictionary, with the payments
-  feature off. WPT, from Step 1.
-- The dispatched event bubbles (the `MonetizationEvent` constructor passes `Bubbles::kYes`). Browser test against a test Open Payments
-  server, from Step 3.
-- `amountSent` in the receiver's asset — how much the sender sent, in the receiver's units, which is Open
-  Payments `receiveAmount` — and `incomingPayment` identifying the payment reported. The prototype takes
-  the sender's debit number and labels it with the site's currency, so this is a fix, not a port
-  ([migration-native-vs-extension](./migration-native-vs-extension.md)). Same browser test; both values
-  come from the payment engine (TBD migration-payment-engine).
+**Test** — WPTs for the interface, constructor reflection, and bubbling dispatched events (via
+WebDriver automation, `.tentative` until I2S), plus `ExtensionApiTest` coverage for `reportPayment`.
+*(In future Phase 2, native-engine browser tests will additionally verify `amountSent` uses Open
+Payments `receiveAmount` in the receiver's asset rather than CL 4930834's sender-debit bug.)*
 
 ---
 
@@ -221,29 +211,19 @@ document that stops being fully active; a failed response still starts a session
 the session-limit step; #741 fixes it); the flows draft still carries its own re-process rule, which Michael
 will adjust separately.
 
-**Do** — re-run fetch-and-process on `rel`, `href` and `disabled`, stopping the payment session and
-starting a new one. Visible from Step 1 as `load`/`error` firing again on the new value; from Step 3 it
-also stops payments, `disabled` behaving as removal so re-enabling starts fresh rather than paying a
-backlog.
+**Do** — re-run processing on `rel`, `href`, and `disabled`, stopping the previous payment session
+and starting a new one (as well as stopping on element removal, navigation, bfcache freeze, or
+document close). Visible as `onSessionStopped` / `onSessionStarted` to the provider extension and
+`load`/`error` firing on the new value; `disabled` behaves as removal so re-enabling starts fresh.
 
-`HTMLLinkElement` holds one `LinkResource` in `link_` and re-enters fetch-and-process through `Process()`
-— a `LinkStyle` for a stylesheet link, a `LinkMonetization` for this one, holding a `MonetizationSession`
-(`LinkMonetization::monetization_session_`) that is not the spec's payment session. A CL at each point:
+`HTMLLinkElement` holds one `LinkResource` in `link_` and re-enters through `Process()` — a
+`LinkStyle` for a stylesheet link, a `MonetizationSession` (directly inheriting `LinkResource` in
+CL 8631954) for this one. Resetting the session's Mojo receiver at the top of `Process()`, on
+`OwnerRemoved()`, and when `disabled` is toggled cleanly stops the old session on the browser side
+(CL 8631954 already handles `disabled` in `html_link_element.cc`).
 
-- **`rel` and `href`** reach `Process()`, so the fix is `MonetizationSession::StartIfNeeded`, which returns
-  early when a session already exists. In `modules/monetization`, reviews
-  with this surface.
-- **`disabled`** never reaches `Process()`: `GetLinkStyle()` returns null for a monetization link, so
-  `HTMLLinkElement`'s `disabled` handling assigns a fresh `LinkStyle` to `link_` and drops the `LinkMonetization`
-  without `CloseSession`. Generic `HTMLLinkElement` code, so that file's owners review too.
-
-Step 3 adds the no-accumulation rule above, in the payment engine. Step 2's hand-over CL — the extension
-dropping `documentObserver` for `onStarted`/`onStopped` — waits on the restart
-([migration-extension-api](./migration-extension-api.md)).
-
-**Test** — per attribute, that the old session stops and a new one starts, seen as `load`/`error`
-re-firing. Unit coverage, from Step 1. A disabled link paying nothing, and re-enabling paying no backlog,
-needs a browser test at Step 3.
+**Test** — per attribute (`rel`, `href`, `disabled`), removal, and bfcache freeze: covered via
+WebDriver WPTs and `ExtensionApiTest` browser tests.
 
 **Note** — while `disabled` is set the extension keeps adding up what it would have paid, then sends the
 whole amount once the attribute is removed. #698 records that as a bug on its side, so it is not the
@@ -263,17 +243,28 @@ reference for `disabled`.
 `depends_on: ["Monetization"]` so the token appears and disappears with this surface's feature. Nothing
 hands over; an extension cannot add Permissions-Policy tokens.
 
-**Test** — expectation updates rather than new tests. With no `status`, the feature is off in every default
-run, so the token appears in `webexposed/feature-policy-features-expected.txt` and
-`wpt_internal/isolated-permissions-policy/permissions_policy.https.html` only under a virtual suite that
-enables it, and `virtual/stable/webexposed/feature-policy-features-expected.txt` must not list it. Keep
-them with this piece; they say nothing about `relList.supports`.
+**Test** — expectation updates and WPTs. With `status: "test"`, the token appears in default
+`webexposed/feature-policy-features-expected.txt` and `isolated-permissions-policy` expectations
+while remaining absent from `virtual/stable/webexposed/feature-policy-features-expected.txt` until
+Intent-to-Ship.
 
-**Not the permission surface, despite the name.** Same shape as camera: `Permissions-Policy: camera=()`
-blocks a frame whatever the user granted, and a denial blocks it whatever the policy allows.
-`MonetizationServiceImpl::CreateSession` applies both — the policy check synchronous and read from the
-document, the permission check through `PermissionController` and able to prompt
-(TBD migration-permission).
+**Not the site setting, despite the name.** Same shape as `payment`: `Permissions-Policy: monetization=()`
+blocks a frame whatever the user configured in Site Settings, and blocking a site in Site Settings
+prevents sessions whatever the policy allows. `MonetizationServiceImpl::CreateSession` enforces both.
+
+---
+
+# WebDriver automation
+
+**Hard requirement for Phase 1 Intent-to-Ship.** Because Phase 1 delegates wallet verification and
+payment dispatch to a provider extension (which WPTs cannot install), the Web Monetization spec needs
+an automated testing section modeled on the
+[Digital Credentials automated testing spec](https://www.w3.org/TR/digital-credentials/#automated-testing),
+wired up via WebDriver in Chromium.
+
+This allows WPTs (marked `.tentative` until I2S) to simulate a monetization provider end-to-end —
+inspecting active sessions, triggering `load`/`error` results, and dispatching `MonetizationEvent`s —
+covering the entire web-exposed surface without requiring browser-specific tests.
 
 ---
 
